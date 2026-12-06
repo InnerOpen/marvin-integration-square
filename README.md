@@ -139,6 +139,7 @@ parameters: `entry_type` (the type whose entries are for sale, default `artwork`
 | incoming webhook | `square-events` | Square posts here. Signature scheme `square`, key in the workspace secret `SQUARE_SIGNATURE_KEY`. |
 | workflow | `square-list-for-sale` | Any update of a published item with Sell online on, a price, not sold, and a price / shipping / studio pickup that differs from what it was listed at (`square_listed_for`): `create_listing` → store the ids below and the listed price → rebuild the site. Covers first listing, switching Sell online on later, price changes and switching pickup on or off. |
 | workflow | `square-mark-sold` | `inventory.count.updated`, `IN_STOCK` quantity `0` → the item with that `square_variation_id`, unless its checkout is already closed → status `sold`, and the sale recorded in the `square_sales` metric. Covers a sale through the link *and* a card-reader sale rung up as the catalog item; the 0 that closing a listing sets is not a sale. |
+| workflow | `square-record-payment` | `payment.updated` with status `COMPLETED` → one observation in the `square_payments` metric: subject = the payment id, value = the amount in **cents**, variant = where it was taken (`SQUARE_POS`, `INVOICES`, online), in the day of the payment. Covers sales that never touch a catalog item (a custom amount typed at the reader), which `square-mark-sold` cannot see. Needs `payment.updated` on the Square webhook subscription. |
 | workflow | `square-close-when-sold` | Item status becomes `sold` (by a sale or by hand) → close safely (below). Runs once per item. |
 | workflow | `square-close-when-withdrawn` | Sell online switched off → close safely. Switching it back on lists it again. |
 | workflow | `square-close-when-unpublished` | Item unpublished → close safely. Republishing lists it again. |
@@ -185,7 +186,7 @@ Metadata the workflows keep on each item:
 
 1. Integration card: paste the access token; set `environment`, `location_id` (run `list_locations`) and `redirect_url`.
 2. Incoming webhook **Square events**: mint its token; in your Square app add a webhook subscription to
-   that URL for `inventory.count.updated`; store the subscription's signature key as the workspace secret
+   that URL for `inventory.count.updated` and `payment.updated`; store the subscription's signature key as the workspace secret
    `SQUARE_SIGNATURE_KEY`; set the webhook's signed URL to the exact URL you gave Square; enable it.
 3. An outgoing webhook subscribed to `webhook_triggered` that calls the site's deploy hook (the
    workflows' `request_site_rebuild` step fires it).

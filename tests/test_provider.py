@@ -409,6 +409,7 @@ def test_provider_declares_fields_webhook_and_workflows():
         ("incoming_webhook", "square-events"),
         ("workflow", "square-list-for-sale"),
         ("workflow", "square-mark-sold"),
+        ("workflow", "square-record-payment"),
         ("workflow", "square-close-when-sold"),
         ("workflow", "square-close-when-withdrawn"),
         ("workflow", "square-close-when-unpublished"),
@@ -1352,3 +1353,21 @@ def test_the_readme_error_table_says_what_a_refused_pickup_link_does():
     # and the provider does what it says: a refused pickup link is not an error of the listing
     out = _list(_pickup_fails(400, _square_error("INVALID_REQUEST_ERROR", "INVALID_VALUE")), shipping_fee="$45", pickup="true")
     assert out["pickup_error"] and out["checkout_url"]
+
+
+def test_a_completed_payment_is_recorded_whether_or_not_it_touched_the_catalog():
+    # Custom amounts typed at a card reader never change stock, so mark-sold never sees them.
+    from marvin_integration_square.content import CONTENT, PAYMENTS_METRIC, WEBHOOK_SLUG
+
+    (workflow,) = [b for b in CONTENT if b.slug == "square-record-payment"]
+    definition = workflow.payload["definition"]
+    assert definition["trigger"] == {"type": "incoming_webhook", "webhook": WEBHOOK_SLUG}
+    assert {"field": "event.payload.type", "op": "eq", "value": "payment.updated"} in definition["conditions"]
+    assert {"field": "event.payload.data.object.payment.status", "op": "eq", "value": "COMPLETED"} in definition["conditions"]
+    (step,) = definition["actions"]
+    # `record` (not `add`): Square sends several events per payment, and a repeat must not count twice.
+    assert step["kind"] == "metric" and step["op"] == "record" and step["metric"] == PAYMENTS_METRIC
+    assert step["subject"] == "${event.payload.data.object.payment.id}"
+    assert step["value"] == "${event.payload.data.object.payment.amount_money.amount}"
+    # The payment's own date, not the day the event arrived, so a late event lands in the right day.
+    assert step["at"] == "${event.payload.data.object.payment.created_at}"
