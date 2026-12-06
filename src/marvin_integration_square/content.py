@@ -232,7 +232,8 @@ MARK_SOLD = ContentBlueprint(
 
 # Every completed Square payment, whether or not it touched a catalog item: a custom amount typed at a card reader never
 # changes stock, so `square-mark-sold` never sees it. This is a plain ledger to match against sold works later.
-# Cents, not dollars: a template cannot divide, and the amount arrives as an integer number of cents. `record` replaces
+# Cents, not dollars: a template cannot divide, and the amount arrives as an integer number of cents. The `cents` unit
+# makes Marvin show it as money ($112.61) on the dashboard and the Metrics page. `record` replaces
 # rather than adds, and Square sends several `payment.updated` events per payment, so repeats cannot double count.
 RECORD_PAYMENT = ContentBlueprint(
     kind="workflow",
@@ -260,6 +261,7 @@ RECORD_PAYMENT = ContentBlueprint(
                     "subject": "${event.payload.data.object.payment.id}",
                     "variant": "${event.payload.data.object.payment.application_details.square_product}",
                     "value": "${event.payload.data.object.payment.amount_money.amount}",
+                    "unit": "cents",
                     "at": "${event.payload.data.object.payment.created_at}",
                 }
             ],

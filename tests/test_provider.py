@@ -1369,5 +1369,6 @@ def test_a_completed_payment_is_recorded_whether_or_not_it_touched_the_catalog()
     assert step["kind"] == "metric" and step["op"] == "record" and step["metric"] == PAYMENTS_METRIC
     assert step["subject"] == "${event.payload.data.object.payment.id}"
     assert step["value"] == "${event.payload.data.object.payment.amount_money.amount}"
+    assert step["unit"] == "cents"  # so Marvin shows 11261 as $112.61
     # The payment's own date, not the day the event arrived, so a late event lands in the right day.
     assert step["at"] == "${event.payload.data.object.payment.created_at}"
