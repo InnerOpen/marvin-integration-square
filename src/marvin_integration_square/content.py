@@ -46,6 +46,7 @@ INTEGRATION_PARAM = {
 
 WEBHOOK_SLUG = "square-events"
 SALES_METRIC = "square_sales"  # one observation per sold item: subject = slug, value = listed price, window = day sold
+PAYMENTS_METRIC = "square_payments"  # one observation per completed payment: subject = payment id, value = cents, variant = Square product
 
 # What an item was listed for: price, shipping fee and whether it offers studio pickup. The list workflow runs while the
 # stored `square_listed_for` differs, so a change to any of them lists the item again. A missing pickupAvailable (every
@@ -229,6 +230,44 @@ MARK_SOLD = ContentBlueprint(
 )
 
 
+# Every completed Square payment, whether or not it touched a catalog item: a custom amount typed at a card reader never
+# changes stock, so `square-mark-sold` never sees it. This is a plain ledger to match against sold works later.
+# Cents, not dollars: a template cannot divide, and the amount arrives as an integer number of cents. `record` replaces
+# rather than adds, and Square sends several `payment.updated` events per payment, so repeats cannot double count.
+RECORD_PAYMENT = ContentBlueprint(
+    kind="workflow",
+    slug="square-record-payment",
+    name="Square: record each completed payment",
+    description=(
+        "When Square reports a payment completed, record it in the square_payments metric: subject = the payment id, "
+        "value = the amount in cents, variant = where it was taken (point of sale, invoice, online), in the day it was made. "
+        "Covers sales that never touch a catalog item, so they can be matched to artworks later."
+    ),
+    required=True,
+    category=CATEGORY,
+    payload={
+        "definition": {
+            "trigger": {"type": "incoming_webhook", "webhook": WEBHOOK_SLUG},
+            "conditions": [
+                {"field": "event.payload.type", "op": "eq", "value": "payment.updated"},
+                {"field": "event.payload.data.object.payment.status", "op": "eq", "value": "COMPLETED"},
+            ],
+            "actions": [
+                {
+                    "kind": "metric",
+                    "op": "record",
+                    "metric": PAYMENTS_METRIC,
+                    "subject": "${event.payload.data.object.payment.id}",
+                    "variant": "${event.payload.data.object.payment.application_details.square_product}",
+                    "value": "${event.payload.data.object.payment.amount_money.amount}",
+                    "at": "${event.payload.data.object.payment.created_at}",
+                }
+            ],
+        }
+    },
+)
+
+
 def _close_steps(reason: str) -> list[dict]:
     """Hide the Buy buttons (`checkout_closed` hides the studio-pickup one too) before touching Square, so a close that fails (and is retried) never leaves the
     piece for sale on the site. `square_listed_for: closed` never equals a price|shipping, so putting the
@@ -324,6 +363,7 @@ CONTENT = (
     EVENTS_WEBHOOK,
     LIST_ON_PUBLISH,
     MARK_SOLD,
+    RECORD_PAYMENT,
     CLOSE_WHEN_SOLD,
     CLOSE_WHEN_WITHDRAWN,
     CLOSE_WHEN_UNPUBLISHED,
