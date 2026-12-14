@@ -237,7 +237,7 @@ uv run --extra dev pytest
 uv run --extra dev ruff check .
 ```
 
-The provider depends only on `marvin-integration-sdk` (0.9+, for the guide and recipes), not on Marvin core,
+The provider depends only on `marvin-integration-sdk` (0.23+, for its shared helpers), not on Marvin core,
 so tests run standalone against a stub HTTP client. No test calls Square. `money.py` is pure Python
 and holds the price parsing. The `Square-Version` header is pinned in `provider.py`
 (`SQUARE_VERSION`). Bump it deliberately after reading Square's changelog.

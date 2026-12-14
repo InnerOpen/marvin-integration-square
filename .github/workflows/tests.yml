@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: InnerOpen/marvin-integration-sdk
-          ref: v0.20.0  # the SDK release Marvin core pins
+          ref: v0.23.0  # this package's SDK floor; Marvin core must pin it or newer
           path: MarvinIntegrationSDK
       - uses: astral-sh/setup-uv@v6
         with:

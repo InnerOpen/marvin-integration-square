@@ -18,9 +18,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
-import uuid
 from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from typing import ClassVar
 from urllib.parse import quote
 
@@ -37,6 +35,8 @@ from marvin_integration_sdk import (
     Retry,
     register_provider,
 )
+from marvin_integration_sdk.http import FormPart, encode_multipart, retry_after
+from marvin_integration_sdk.media import sniff_image
 
 from .content import CONTENT
 from .money import CENTS_PER_UNIT, optional_fee_cents, price_cents
@@ -119,7 +119,7 @@ HINTS = {
 # CreateCatalogImage accepts JPEG, PJPEG, PNG and GIF up to 15 MB. Typed by magic bytes, not the
 # download's Content-Type, which storage servers often get wrong.
 IMAGE_MAX_BYTES = 15 * 1024 * 1024
-IMAGE_SIGNATURES = ((b"\xff\xd8\xff", "image/jpeg", "jpg"), (b"\x89PNG\r\n\x1a\n", "image/png", "png"), (b"GIF8", "image/gif", "gif"))
+IMAGE_EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/gif": "gif"}  # what Square takes, by sniffed type
 
 _ID = {"type": "string"}
 _AMOUNT = {"type": ["number", "string"], "description": "Dollars: a number (1170) or text ('$1,170')."}
@@ -216,31 +216,13 @@ def _describe_error(error: dict) -> str:
     return f"{text} (field {error['field']})" if error.get("field") else text
 
 
-def _retry_after(resp: Response) -> float | None:
-    """Seconds from a Retry-After header (delta-seconds or an HTTP date), or None."""
-    value = next((str(v).strip() for k, v in (resp.headers or {}).items() if k.lower() == "retry-after"), "")
-    if not value:
-        return None
-    try:
-        return max(0.0, float(value))
-    except ValueError:
-        pass
-    try:
-        when = parsedate_to_datetime(value)
-    except (TypeError, ValueError):
-        return None
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=UTC)
-    return max(0.0, (when - datetime.now(UTC)).total_seconds())
-
-
 def _http_error(resp: Response, what: str) -> SquareError:
     errors = _square_errors(resp)
     code = _code_for(resp.status_code, errors)
     detail = "; ".join(_describe_error(e) for e in errors) or resp.text[:ERROR_TEXT_LIMIT]
     hint = f" {HINTS[code]}" if code in HINTS else ""
-    retry_after = _retry_after(resp) if code == CODE_RATE_LIMITED else None
-    return SquareError(f"Square couldn't {what} (HTTP {resp.status_code}): {detail}{hint}", code, retry_after=retry_after)
+    wait = retry_after(resp) if code == CODE_RATE_LIMITED else None
+    return SquareError(f"Square couldn't {what} (HTTP {resp.status_code}): {detail}{hint}", code, retry_after=wait)
 
 
 @register_provider
@@ -455,17 +437,10 @@ class SquareProvider(IntegrationProvider):
         resp = ctx.http.post(f"{self._base(ctx)}{path}", json=body, headers=self._headers(ctx))
         return self._ok_json(resp, what)
 
-    def _post_multipart(self, ctx: IntegrationContext, path: str, parts: list[tuple[str, str, str | None, bytes]], what: str) -> dict:
-        """POST multipart/form-data. Each part is (name, content type, filename or None, bytes)."""
-        boundary = uuid.uuid4().hex
-        body = bytearray()
-        for name, content_type, filename, data in parts:
-            disposition = f'form-data; name="{name}"' + (f'; filename="{filename}"' if filename else "")
-            body += f"--{boundary}\r\nContent-Disposition: {disposition}\r\nContent-Type: {content_type}\r\n\r\n".encode()
-            body += data + b"\r\n"
-        body += f"--{boundary}--\r\n".encode()
-        headers = {**self._headers(ctx), "Content-Type": f"multipart/form-data; boundary={boundary}"}
-        return self._ok_json(ctx.http.post(f"{self._base(ctx)}{path}", data=bytes(body), headers=headers), what)
+    def _post_multipart(self, ctx: IntegrationContext, path: str, parts: list[FormPart], what: str) -> dict:
+        body, content_type = encode_multipart(parts)
+        headers = {**self._headers(ctx), "Content-Type": content_type}
+        return self._ok_json(ctx.http.post(f"{self._base(ctx)}{path}", data=body, headers=headers), what)
 
     def _delete(self, ctx: IntegrationContext, path: str) -> Response:
         return ctx.http.delete(f"{self._base(ctx)}{path}", headers=self._headers(ctx))
@@ -575,10 +550,10 @@ class SquareProvider(IntegrationProvider):
             raise ValueError(f"HTTP {resp.status_code} fetching {image_url}")
         if len(resp.content) > IMAGE_MAX_BYTES:
             raise ValueError(f"{image_url} is larger than Square's 15 MB limit")
-        kind = next(((mime, ext) for magic, mime, ext in IMAGE_SIGNATURES if resp.content.startswith(magic)), None)
-        if kind is None:
+        mime = sniff_image(resp.content)
+        if mime not in IMAGE_EXTENSIONS:
             raise ValueError(f"{image_url} is not a JPEG, PNG or GIF")
-        return resp.content, *kind
+        return resp.content, mime, IMAGE_EXTENSIONS[mime]
 
     def _attach_image(self, ctx: IntegrationContext, item_id: str, image_url: str, name: str, key: str) -> str:
         """Upload the picture and make it the item's primary image, which the checkout page shows."""
@@ -589,7 +564,10 @@ class SquareProvider(IntegrationProvider):
             "is_primary": True,
             "image": {"type": "IMAGE", "id": "#image", "image_data": {"name": name, "caption": name}},
         }
-        parts = [("request", "application/json", None, json.dumps(request).encode()), ("file", mime, f"image.{ext}", data)]
+        parts = [
+            FormPart("request", json.dumps(request), content_type="application/json"),
+            FormPart("file", data, filename=f"image.{ext}", content_type=mime),
+        ]
         image_id = (self._post_multipart(ctx, "/v2/catalog/images", parts, "upload catalog image").get("image") or {}).get("id")
         if not image_id:
             raise ValueError("Square returned no image id.")

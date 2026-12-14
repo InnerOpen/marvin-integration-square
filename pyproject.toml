@@ -5,7 +5,7 @@ description = "Square integration for Marvin — list one-of-a-kind items in the
 readme = "README.md"
 requires-python = ">=3.11"
 # 0.5 added error policies (IntegrationError, Handle/Retry, ctx.resume, ctx.idempotency_key); 0.9 added the guide and recipes.
-dependencies = ["marvin-integration-sdk>=0.9,<1"]
+dependencies = ["marvin-integration-sdk>=0.23,<1"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.11"]
