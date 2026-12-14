@@ -29,3 +29,6 @@ marvin-integration-sdk = { path = "../MarvinIntegrationSDK", editable = true }
 [tool.ruff]
 line-length = 150
 target-version = "py311"
+
+[tool.ruff.lint]
+extend-select = ["I", "UP", "B"]
